@@ -102,15 +102,30 @@ final class BrowserStore: ObservableObject {
     }
 
     @discardableResult
-    func newTab(isPrivate requestedPrivate: Bool, url: URL? = nil, select: Bool = true) -> BrowserTab {
+    func newTab(isPrivate requestedPrivate: Bool, url: URL? = nil, select: Bool = true,
+                popupConfiguration: WKWebViewConfiguration? = nil) -> BrowserTab {
         let isPrivate = requestedPrivate || isPrivateBrowsingOnly
-        let tab = BrowserTab(configuration: makeConfiguration(isPrivate: isPrivate), isPrivate: isPrivate)
+        let configuration: WKWebViewConfiguration
+        if let popupConfiguration {
+            // Keep WebKit's configuration (it links the pop-up to its opener),
+            // but give the tab its own scripts and content rules.
+            popupConfiguration.userContentController = WKUserContentController()
+            popupConfiguration.applicationNameForUserAgent = Self.safariUserAgentSuffix
+            configuration = popupConfiguration
+        } else {
+            configuration = makeConfiguration(isPrivate: isPrivate)
+        }
+        let tab = BrowserTab(configuration: configuration, isPrivate: isPrivate)
+        if popupConfiguration != nil { tab.markOpenedByPage() }
         tab.store = self
         tab.onPageFinished = { [weak self] tab in
             self?.recordVisit(tab)
         }
-        tab.onOpenInNewTab = { [weak self] url in
-            self?.newTab(isPrivate: isPrivate, url: url)
+        tab.onCreatePopup = { [weak self] configuration in
+            self?.newTab(isPrivate: isPrivate, popupConfiguration: configuration)
+        }
+        tab.onRequestClose = { [weak self] tab in
+            self?.closeTab(tab)
         }
         if isNightModeEnabled {
             tab.webView.overrideUserInterfaceStyle = .dark
@@ -156,11 +171,20 @@ final class BrowserStore: ObservableObject {
         tab.load(url)
     }
 
+    /// Makes the browser identify itself like Safari. Without the "Version/… Safari/…"
+    /// part, Google (and some other sites) treat it as an embedded web view and
+    /// refuse to sign in.
+    static let safariUserAgentSuffix: String = {
+        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        return "Version/\(major).0 Mobile/15E148 Safari/604.1"
+    }()
+
     private func makeConfiguration(isPrivate: Bool) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = isPrivate ? privateDataStore : WKWebsiteDataStore.default()
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
+        config.applicationNameForUserAgent = Self.safariUserAgentSuffix
         config.mediaTypesRequiringUserActionForPlayback = .audio
         return config
     }

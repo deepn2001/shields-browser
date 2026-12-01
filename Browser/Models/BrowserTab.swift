@@ -41,7 +41,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     private var upgradedHost: String?
 
     var onPageFinished: ((BrowserTab) -> Void)?
-    var onOpenInNewTab: ((URL) -> Void)?
+    /// Creates a linked pop-up tab (target="_blank" links, window.open, sign-in windows).
+    var onCreatePopup: ((WKWebViewConfiguration) -> BrowserTab?)?
+    /// Called when the page asks to close its window (window.close()).
+    var onRequestClose: ((BrowserTab) -> Void)?
 
     init(configuration: WKWebViewConfiguration, isPrivate: Bool) {
         self.isPrivate = isPrivate
@@ -100,6 +103,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         isBlank = false
         loadError = nil
         webView.load(URLRequest(url: url))
+    }
+
+    /// Used for pop-ups, which WebKit loads itself instead of through load(_:).
+    func markOpenedByPage() {
+        isBlank = false
     }
 
     func setPending(_ url: URL) {
@@ -338,14 +346,19 @@ extension BrowserTab: WKUIDelegate {
                  createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            if let onOpenInNewTab {
-                onOpenInNewTab(url)
-            } else {
-                webView.load(navigationAction.request)
-            }
+        guard navigationAction.targetFrame == nil else { return nil }
+        // Return a real web view built from WebKit's configuration so the pop-up
+        // stays linked to this page (window.opener). Google and other sign-in
+        // flows depend on this.
+        if let popup = onCreatePopup?(configuration) {
+            return popup.webView
         }
+        webView.load(navigationAction.request)
         return nil
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        onRequestClose?(self)
     }
 
     func webView(_ webView: WKWebView,
