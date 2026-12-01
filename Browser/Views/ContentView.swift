@@ -7,6 +7,7 @@ struct ContentView: View {
     }
 
     @EnvironmentObject private var store: BrowserStore
+    @EnvironmentObject private var updater: UpdateChecker
     @State private var sheet: ActiveSheet?
     @State private var showingTabs = false
 
@@ -35,6 +36,7 @@ struct ContentView: View {
                 }
             }
             .environmentObject(store)
+            .environmentObject(updater)
         }
         .fullScreenCover(isPresented: $showingTabs) {
             TabSwitcherView(startInPrivate: store.selectedTab?.isPrivate ?? false)

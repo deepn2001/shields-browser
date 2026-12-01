@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// The main browsing screen for a single tab: page content plus the
-/// address bar (with the Shields button) and toolbar at the bottom.
+/// The main browsing screen: the page fills the screen and a single floating
+/// address bar sits at the bottom. While scrolling down it shrinks to the
+/// site name; everything else lives in the ⋯ menu.
 struct BrowserView: View {
     @EnvironmentObject private var store: BrowserStore
+    @EnvironmentObject private var updater: UpdateChecker
     @Environment(\.colorScheme) private var systemColorScheme
     @ObservedObject var tab: BrowserTab
 
@@ -15,7 +17,6 @@ struct BrowserView: View {
     @State private var showShields = false
     @State private var readerArticle: ReaderArticle?
     @State private var showReaderUnavailable = false
-    @State private var isLoadingReader = false
 
     private var trimmedAddress: String {
         addressText.trimmingCharacters(in: .whitespaces)
@@ -26,41 +27,18 @@ struct BrowserView: View {
         return store.shieldsEnabled(for: url)
     }
 
+    private var isCollapsed: Bool {
+        tab.isChromeCollapsed && !isEditing && !tab.isBlank && tab.loadError == nil
+    }
+
+    private var tabCount: Int {
+        store.visibleTabs(isPrivate: tab.isPrivate).count
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                WebView(webView: tab.webView)
-                    .opacity(tab.isBlank ? 0 : 1)
-
-                if tab.isBlank {
-                    StartPageView(
-                        isPrivate: tab.isPrivate,
-                        onOpen: { url in open(url) },
-                        onShowPrivacyReport: { onShowSheet(.privacyReport) }
-                    )
-                }
-
-                if let error = tab.loadError {
-                    ErrorPageView(error: error) { tab.reload() }
-                }
-
-                if isEditing && !trimmedAddress.isEmpty && trimmedAddress != tab.url?.absoluteString {
-                    SuggestionsView(
-                        query: trimmedAddress,
-                        searchEngine: store.searchEngine,
-                        allowsRemoteSuggestions: store.showSearchSuggestions && !tab.isPrivate,
-                        onSearchTyped: submit,
-                        onSearchTerm: { term in
-                            addressText = term
-                            submit()
-                        },
-                        onSelect: { url in open(url) }
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            bottomBar
+        ZStack(alignment: .bottom) {
+            content
+            bottomChrome
                 .environment(\.colorScheme, tab.isPrivate ? .dark : systemColorScheme)
         }
         .background(tab.isPrivate ? Color.black : Color(.systemBackground))
@@ -95,32 +73,99 @@ struct BrowserView: View {
         }
     }
 
-    // MARK: - Bottom bar
+    // MARK: - Page content
 
-    private var bottomBar: some View {
-        VStack(spacing: 6) {
-            addressBar
-            if !isEditing { toolbar }
+    private var content: some View {
+        ZStack {
+            WebView(webView: tab.webView)
+                .opacity(tab.isBlank ? 0 : 1)
+
+            if tab.isBlank {
+                StartPageView(
+                    isPrivate: tab.isPrivate,
+                    onOpen: { url in open(url) },
+                    onShowPrivacyReport: { onShowSheet(.privacyReport) }
+                )
+                .contentMargins(.bottom, 80, for: .scrollContent)
+            }
+
+            if let error = tab.loadError {
+                ErrorPageView(error: error) { tab.reload() }
+            }
+
+            if isEditing && !trimmedAddress.isEmpty && trimmedAddress != tab.url?.absoluteString {
+                SuggestionsView(
+                    query: trimmedAddress,
+                    searchEngine: store.searchEngine,
+                    allowsRemoteSuggestions: store.showSearchSuggestions && !tab.isPrivate,
+                    onSearchTyped: submit,
+                    onSearchTerm: { term in
+                        addressText = term
+                        submit()
+                    },
+                    onSelect: { url in open(url) }
+                )
+                .contentMargins(.bottom, 80, for: .scrollContent)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
-        .background(.bar)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) {
+            // A thin loading line along the top edge.
             ProgressView(value: tab.progress)
                 .progressViewStyle(.linear)
                 .tint(.orange)
+                .scaleEffect(x: 1, y: 0.6, anchor: .top)
                 .opacity(tab.isLoading ? 1 : 0)
                 .animation(.easeOut(duration: 0.2), value: tab.isLoading)
         }
     }
 
-    private var addressBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                if !isEditing {
-                    leadingIcon
+    // MARK: - Floating address bar
+
+    @ViewBuilder
+    private var bottomChrome: some View {
+        Group {
+            if isCollapsed {
+                collapsedBar
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+            } else {
+                expandedBar
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, 6)
+        .animation(.snappy(duration: 0.25), value: isCollapsed)
+        .animation(.snappy(duration: 0.25), value: isEditing)
+    }
+
+    /// Just the site name, shown while scrolling down. Tap to bring the bar back.
+    private var collapsedBar: some View {
+        Button {
+            tab.setChromeCollapsed(false)
+        } label: {
+            HStack(spacing: 4) {
+                if tab.isPrivate {
+                    Image(systemName: "hand.raised.fill").font(.system(size: 9))
+                } else if tab.isSecure {
+                    Image(systemName: "lock.fill").font(.system(size: 9))
                 }
+                Text(tab.addressDisplay)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show address bar, \(tab.addressDisplay)")
+    }
+
+    private var expandedBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                leadingControl
 
                 TextField("Search or enter address", text: $addressText)
                     .focused($isEditing)
@@ -129,117 +174,117 @@ struct BrowserView: View {
                     .autocorrectionDisabled()
                     .submitLabel(.go)
                     .multilineTextAlignment(isEditing ? .leading : .center)
+                    .font(.callout)
                     .onSubmit(submit)
 
-                if isEditing {
-                    if !addressText.isEmpty {
-                        Button {
-                            addressText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .accessibilityLabel("Clear text")
-                    }
-                } else if !tab.isBlank {
-                    Button {
-                        if tab.isLoading { tab.stop() } else { tab.reload() }
-                    } label: {
-                        Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .tint(.primary)
-                    .accessibilityLabel(tab.isLoading ? "Stop loading" : "Reload")
-                }
+                trailingControl
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 6)
+            .frame(height: 46)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+            .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
+            // Swipe up on the bar to see your tabs.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24).onEnded { value in
+                    if !isEditing && value.translation.height < -30
+                        && abs(value.translation.width) < abs(value.translation.height) {
+                        onShowTabs()
+                    }
+                }
+            )
 
             if isEditing {
                 Button("Cancel") { isEditing = false }
+                    .font(.callout)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else if tab.isWebPage {
-                shieldsButton
             }
         }
-        .animation(.snappy(duration: 0.25), value: isEditing)
-    }
-
-    private var shieldsButton: some View {
-        Button {
-            showShields = true
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: shieldsUp ? "shield.lefthalf.filled" : "shield.slash")
-                    .font(.title2)
-                    .foregroundStyle(shieldsUp ? Color.orange : Color.secondary)
-                    .frame(width: 40, height: 44)
-                if shieldsUp && tab.blockedCount > 0 {
-                    Text(tab.blockedCount > 99 ? "99+" : "\(tab.blockedCount)")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.red))
-                        .offset(x: 2, y: 4)
-                }
-            }
-        }
-        .accessibilityLabel(shieldsUp ? "Shields up, \(tab.blockedCount) blocked" : "Shields down")
+        .padding(.horizontal, 12)
     }
 
     @ViewBuilder
-    private var leadingIcon: some View {
-        if tab.isPrivate {
-            Image(systemName: "hand.raised.fill")
-                .font(.footnote)
-                .foregroundStyle(.purple)
-        } else if tab.isSecure {
-            Image(systemName: "lock.fill")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        } else if tab.isBlank {
+    private var leadingControl: some View {
+        if isEditing {
             Image(systemName: "magnifyingglass")
-                .font(.footnote)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+        } else if tab.isWebPage {
+            Button {
+                showShields = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: shieldsUp ? "shield.lefthalf.filled" : "shield.slash")
+                        .font(.body)
+                        .foregroundStyle(shieldsUp ? Color.orange : Color.secondary)
+                        .frame(width: 34, height: 34)
+                    if shieldsUp && tab.blockedCount > 0 {
+                        Text(tab.blockedCount > 99 ? "99+" : "\(tab.blockedCount)")
+                            .font(.system(size: 8, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.red))
+                            .offset(x: 2, y: 2)
+                    }
+                }
+            }
+            .accessibilityLabel(shieldsUp ? "Shields up, \(tab.blockedCount) blocked" : "Shields down")
         } else {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Not secure")
+            Image(systemName: tab.isPrivate ? "hand.raised.fill" : "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(tab.isPrivate ? Color.purple : Color.secondary)
+                .frame(width: 34, height: 34)
         }
     }
 
-    private var toolbar: some View {
-        HStack {
-            toolbarButton("chevron.backward", label: "Back", disabled: !tab.canGoBack) { tab.goBack() }
-            Spacer()
-            toolbarButton("chevron.forward", label: "Forward", disabled: !tab.canGoForward) { tab.goForward() }
-            Spacer()
-            pageMenu
-            Spacer()
-            toolbarButton("book", label: "Bookmarks and History") { onShowSheet(.library) }
-            Spacer()
-            tabsButton
+    @ViewBuilder
+    private var trailingControl: some View {
+        if isEditing {
+            if !addressText.isEmpty {
+                Button {
+                    addressText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel("Clear text")
+            }
+        } else {
+            mainMenu
         }
-        .font(.title3)
-        .padding(.horizontal, 10)
-        .frame(height: 40)
     }
 
-    private func toolbarButton(_ systemImage: String, label: String, disabled: Bool = false,
-                               action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .frame(width: 44, height: 40)
-        }
-        .disabled(disabled)
-        .accessibilityLabel(label)
-    }
+    // MARK: - ⋯ menu
 
-    private var pageMenu: some View {
+    private var mainMenu: some View {
         Menu {
+            ControlGroup {
+                Button {
+                    tab.goBack()
+                } label: {
+                    Label("Back", systemImage: "chevron.backward")
+                }
+                .disabled(!tab.canGoBack)
+                Button {
+                    tab.goForward()
+                } label: {
+                    Label("Forward", systemImage: "chevron.forward")
+                }
+                .disabled(!tab.canGoForward)
+                Button(action: onShowTabs) {
+                    Label("Tabs (\(tabCount))", systemImage: "square.on.square")
+                }
+                Button {
+                    tab.reload()
+                } label: {
+                    Label("Reload", systemImage: "arrow.clockwise")
+                }
+                .disabled(tab.isBlank)
+            }
+
             if let url = tab.url, tab.isWebPage {
                 Section {
                     ShareLink(item: url) {
@@ -299,16 +344,7 @@ struct BrowserView: View {
                     }
                 }
             }
-            Section {
-                Toggle(isOn: $store.isNightModeEnabled) {
-                    Label("Night Mode", systemImage: "moon")
-                }
-                Button {
-                    onShowSheet(.privacyReport)
-                } label: {
-                    Label("Privacy Report", systemImage: "chart.bar.xaxis")
-                }
-            }
+
             Section {
                 Button {
                     store.newTab(isPrivate: false)
@@ -321,48 +357,47 @@ struct BrowserView: View {
                     Label("New Private Tab", systemImage: "hand.raised")
                 }
             }
-            Button {
-                onShowSheet(.settings)
-            } label: {
-                Label("Settings", systemImage: "gearshape")
+
+            Section {
+                Button {
+                    onShowSheet(.library)
+                } label: {
+                    Label("Bookmarks & History", systemImage: "book")
+                }
+                Toggle(isOn: $store.isNightModeEnabled) {
+                    Label("Night Mode", systemImage: "moon")
+                }
+                Button {
+                    onShowSheet(.privacyReport)
+                } label: {
+                    Label("Privacy Report", systemImage: "chart.bar.xaxis")
+                }
+                Button {
+                    onShowSheet(.settings)
+                } label: {
+                    if updater.availableUpdate != nil {
+                        Label("Settings \u{2022} Update Available", systemImage: "arrow.down.circle")
+                    } else {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                }
             }
         } label: {
-            Image(systemName: isLoadingReader ? "hourglass" : "ellipsis.circle")
-                .frame(width: 44, height: 40)
-        }
-        .accessibilityLabel("More")
-    }
-
-    private var tabsButton: some View {
-        let count = store.visibleTabs(isPrivate: tab.isPrivate).count
-        return Button(action: onShowTabs) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .stroke(lineWidth: 1.8)
-                    .frame(width: 22, height: 22)
-                Text(count > 99 ? ":)" : "\(count)")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-            }
-            .frame(width: 44, height: 40)
-        }
-        .accessibilityLabel("Tabs, \(count) open")
-        .contextMenu {
-            Button {
-                store.newTab(isPrivate: false)
-            } label: {
-                Label("New Tab", systemImage: "plus.square.on.square")
-            }
-            Button {
-                store.newTab(isPrivate: true)
-            } label: {
-                Label("New Private Tab", systemImage: "hand.raised")
-            }
-            Button(role: .destructive) {
-                store.closeTab(tab)
-            } label: {
-                Label("Close This Tab", systemImage: "xmark")
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 34, height: 34)
+                if updater.availableUpdate != nil {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 8, height: 8)
+                        .offset(x: -4, y: 6)
+                }
             }
         }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Menu")
     }
 
     // MARK: - Actions
@@ -378,11 +413,8 @@ struct BrowserView: View {
     }
 
     private func openReader() {
-        isLoadingReader = true
         Task {
-            let article = await tab.extractReaderArticle()
-            isLoadingReader = false
-            if let article {
+            if let article = await tab.extractReaderArticle() {
                 readerArticle = article
             } else {
                 showReaderUnavailable = true

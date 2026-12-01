@@ -33,12 +33,17 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var blockedByDomain: [String: Int] = [:]
 
     @Published private(set) var isDesktopMode = false
+    /// True while the user scrolls down a page; the address bar shrinks to the site name.
+    @Published private(set) var isChromeCollapsed = false
     @Published private(set) var zoom: CGFloat = 1
 
     /// A URL restored from the last session, loaded when the tab is first shown.
     private(set) var pendingURL: URL?
     /// Host we just upgraded from http to https, so we can fall back if https fails.
     private var upgradedHost: String?
+    private var lastScrollOffset: CGFloat = 0
+    private var cancellables = Set<AnyCancellable>()
+    private let refreshControl = UIRefreshControl()
 
     var onPageFinished: ((BrowserTab) -> Void)?
     /// Creates a linked pop-up tab (target="_blank" links, window.open, sign-in windows).
@@ -62,6 +67,19 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
             self?.handleShieldsMessage(body)
         }
         webView.configuration.userContentController.add(messageProxy, name: ShieldScripts.messageHandlerName)
+
+        // Pull down to reload.
+        refreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
+        webView.scrollView.refreshControl = refreshControl
+        // Room for the floating address bar at the bottom of the page.
+        webView.scrollView.contentInset.bottom = 56
+        webView.scrollView.verticalScrollIndicatorInsets.bottom = 56
+        webView.scrollView.publisher(for: \.contentOffset)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] offset in
+                self?.handleScroll(offset.y)
+            }
+            .store(in: &cancellables)
 
         webView.publisher(for: \.title).map { $0 ?? "" }
             .receive(on: DispatchQueue.main).assign(to: &$title)
@@ -131,6 +149,33 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         } else if webView.url != nil {
             webView.reload()
         }
+    }
+
+    func setChromeCollapsed(_ collapsed: Bool) {
+        if isChromeCollapsed != collapsed { isChromeCollapsed = collapsed }
+    }
+
+    private func handleScroll(_ y: CGFloat) {
+        let scrollView = webView.scrollView
+        let delta = y - lastScrollOffset
+        lastScrollOffset = y
+        // Only react to the user's own scrolling, not page-driven jumps.
+        guard scrollView.isTracking || scrollView.isDecelerating else { return }
+        if y <= 10 {
+            setChromeCollapsed(false)
+        } else if delta > 6 {
+            setChromeCollapsed(true)
+        } else if delta < -6 {
+            setChromeCollapsed(false)
+        }
+    }
+
+    @objc private func handlePullToRefresh() {
+        reload()
+    }
+
+    private func endRefreshing() {
+        if refreshControl.isRefreshing { refreshControl.endRefreshing() }
     }
 
     func showFindInPage() {
@@ -318,18 +363,25 @@ extension BrowserTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        setChromeCollapsed(false)
         blockedCount = 0
         blockedByDomain = [:]
         if zoom != 1 { webView.pageZoom = zoom }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        endRefreshing()
         if webView.url?.scheme?.lowercased() == "https" { upgradedHost = nil }
         onPageFinished?(self)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        endRefreshing()
         handle(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        endRefreshing()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

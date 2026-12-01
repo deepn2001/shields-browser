@@ -4,9 +4,12 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
-    name: Build unsigned .ipa
+    name: Build and publish .ipa
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -34,6 +37,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            MARKETING_VERSION=1.0.${{ github.run_number }} \
             build | tee xcodebuild.log
 
       - name: Package .ipa
@@ -43,7 +48,61 @@ jobs:
           zip -qry ShieldsBrowser.ipa Payload
           ls -lh ShieldsBrowser.ipa
 
-      - name: Upload .ipa
+      - name: Create SideStore / AltStore source
+        env:
+          BUILD: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          build = os.environ["BUILD"]
+          repo = os.environ["REPO"]
+          owner = repo.split("/")[0]
+          notes = (os.environ.get("NOTES") or "New build").strip()
+          source = {
+              "name": "Shields Browser",
+              "identifier": f"io.github.{owner.lower()}.shieldsbrowser.source",
+              "subtitle": "Privacy-first browser",
+              "apps": [{
+                  "name": "Shields Browser",
+                  "bundleIdentifier": "com.shieldsbrowser.app7f3c",
+                  "developerName": owner,
+                  "subtitle": "Privacy-first browser",
+                  "localizedDescription": "A private iPhone browser with Shields, ad and tracker blocking, reader mode and night mode.",
+                  "iconURL": f"https://raw.githubusercontent.com/{repo}/main/Browser/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+                  "tintColor": "#FF6B2B",
+                  "versions": [{
+                      "version": f"1.0.{build}",
+                      "buildVersion": build,
+                      "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "localizedDescription": notes,
+                      "downloadURL": f"https://github.com/{repo}/releases/download/build-{build}/ShieldsBrowser.ipa",
+                      "size": os.path.getsize("ShieldsBrowser.ipa"),
+                      "minOSVersion": "17.0",
+                  }],
+                  "appPermissions": {"entitlements": [], "privacy": {}},
+              }],
+              "news": [],
+          }
+          with open("apps.json", "w") as f:
+              json.dump(source, f, indent=2)
+          PY
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Shields Browser 1.0.${{ github.run_number }}
+          body: ${{ github.event.head_commit.message }}
+          files: |
+            ShieldsBrowser.ipa
+            apps.json
+          make_latest: true
+
+      - name: Upload .ipa (build artifact)
         uses: actions/upload-artifact@v4
         with:
           name: ShieldsBrowser-ipa

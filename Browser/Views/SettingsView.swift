@@ -2,8 +2,11 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var store: BrowserStore
+    @EnvironmentObject private var updater: UpdateChecker
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var confirmClearHistory = false
+    @State private var missingInstaller: UpdateChecker.InstallerApp?
     @State private var confirmClearData = false
     @State private var showDataCleared = false
 
@@ -16,6 +19,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                updatesSection
+
                 Section {
                     ShieldToggles(settings: $store.globalShields)
                     NavigationLink {
@@ -94,6 +99,17 @@ struct SettingsView: View {
             .alert("Website data cleared", isPresented: $showDataCleared) {
                 Button("OK", role: .cancel) {}
             }
+            .alert(
+                "\(missingInstaller?.rawValue ?? "Installer") isn\u{2019}t installed",
+                isPresented: Binding(get: { missingInstaller != nil }, set: { if !$0 { missingInstaller = nil } })
+            ) {
+                Button("Learn How to Set It Up") {
+                    if let site = missingInstaller?.website { openURL(site) }
+                }
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Updates are installed by \(missingInstaller?.rawValue ?? "an installer app"). Set it up once using your PC, then you can update from your phone.")
+            }
         }
     }
 }
@@ -134,6 +150,97 @@ struct SiteShieldsListView: View {
                     store.resetAllSiteShields()
                 }
             }
+        }
+    }
+}
+
+// MARK: - Updates
+
+extension SettingsView {
+    @ViewBuilder
+    var updatesSection: some View {
+        Section {
+            LabeledContent("Installed Version", value: "\(updater.currentVersion) (build \(updater.currentBuild))")
+
+            if let update = updater.availableUpdate {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Update Available: \(update.title)", systemImage: "arrow.down.circle.fill")
+                        .font(.headline)
+                        .foregroundStyle(.orange)
+                    if !update.notes.isEmpty {
+                        Text(update.notes)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+
+                Button {
+                    install(update, with: .sideStore)
+                } label: {
+                    Label("Install with SideStore", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    install(update, with: .altStore)
+                } label: {
+                    Label("Install with AltStore", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    UIApplication.shared.open(update.pageURL)
+                } label: {
+                    Label("Download from GitHub", systemImage: "safari")
+                }
+            }
+
+            Button {
+                Task { await updater.check() }
+            } label: {
+                HStack {
+                    Text("Check for Updates")
+                    Spacer()
+                    if updater.isChecking {
+                        ProgressView()
+                    } else if updater.availableUpdate == nil, updater.lastChecked != nil, updater.lastError == nil {
+                        Text("Up to date")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .disabled(updater.isChecking)
+
+            if let error = updater.lastError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+
+            Toggle("Check Automatically", isOn: $updater.checksAutomatically)
+
+            Button {
+                addSource()
+            } label: {
+                Label("Add Update Source to SideStore", systemImage: "plus.app")
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text("Every change published on GitHub becomes a new build. iPhone only lets an installer app like SideStore or AltStore install it. Checking for updates contacts GitHub.")
+        }
+    }
+
+    private func install(_ update: UpdateChecker.Update, with app: UpdateChecker.InstallerApp) {
+        guard let link = UpdateChecker.installLink(app: app, ipa: update.ipaURL) else { return }
+        Task {
+            let opened = await UIApplication.shared.open(link)
+            if !opened { missingInstaller = app }
+        }
+    }
+
+    private func addSource() {
+        guard let link = UpdateChecker.addSourceLink(app: .sideStore) else { return }
+        Task {
+            let opened = await UIApplication.shared.open(link)
+            if !opened { missingInstaller = .sideStore }
         }
     }
 }

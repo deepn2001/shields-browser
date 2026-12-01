@@ -78,16 +78,19 @@ If the run shows a red ✗, download the **build-log** artifact (or copy the red
    2. Go to **Settings → General → VPN & Device Management**, tap your Apple ID, then tap **Trust**.
 6. Open **Shields Browser** from your home screen.
 
-### Keeping it working
+### Updating from your phone (recommended: SideStore)
 
-Apps installed with a free Apple ID **expire after 7 days**. To refresh:
+Every change pushed to GitHub builds a new version and publishes it under **Releases**. The browser checks for this automatically: you'll see an orange dot on the ⋯ button and an **Update Available** section in **Settings**.
 
-- Connect the iPhone and run Sideloadly again with the same `.ipa`. Your bookmarks and settings are kept.
-- Or turn on **Sideloadly's automatic refresh** (its tray icon / "Auto-Refresh" option). It can re-sign over Wi-Fi while your PC is on.
+iPhone only lets an installer app install updates for sideloaded apps, so set up **SideStore** once:
 
-A free Apple ID can have up to 3 sideloaded apps installed at once.
+1. Follow the guide at <https://sidestore.io> using your Windows PC. You only need the PC for this first setup.
+2. If you installed Shields Browser with Sideloadly, delete it, then install it again from SideStore. (This resets your bookmarks and settings once.)
+3. In Shields Browser, go to **Settings → Updates → Add Update Source to SideStore**.
 
-> Tip: if Sideloadly says the bundle ID is unavailable, open **Advanced Options** in Sideloadly and set a different Bundle ID, such as `com.yourname.shieldsbrowser`.
+From then on, tap **Install with SideStore** whenever an update appears. SideStore also renews the 7-day signing on the phone, with no PC needed.
+
+If you stay with Sideloadly, tap **Download from GitHub** to get the newest `.ipa`, then install it from your PC as before. Free-Apple-ID apps must be re-installed every 7 days.
 
 ---
 
