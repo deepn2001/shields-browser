@@ -66,8 +66,8 @@ enum PrivacyFormat {
 }
 
 /// Text extracted from a page for reader mode.
-struct ReaderArticle: Decodable, Identifiable {
-    struct Block: Decodable {
+struct ReaderArticle: Codable, Identifiable {
+    struct Block: Codable {
         enum Kind { case heading, paragraph, quote, listItem, code, image, caption }
 
         let type: String

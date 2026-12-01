@@ -40,11 +40,22 @@ struct SettingsView: View {
                             Text(engine.name).tag(engine)
                         }
                     }
+                    if store.searchEngine == .custom {
+                        TextField("https://example.com/search?q=%s", text: $store.customSearchTemplate)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.callout.monospaced())
+                    }
                     Toggle("Show Search Suggestions", isOn: $store.showSearchSuggestions)
                 } header: {
                     Text("Search")
                 } footer: {
-                    Text("Suggestions send what you type to your search engine. They\u{2019}re never fetched in private tabs.")
+                    if store.searchEngine == .custom {
+                        Text("Enter your search engine\u{2019}s address with %s where the search words go.")
+                    } else {
+                        Text("Suggestions send what you type to your search engine. They\u{2019}re never fetched in private tabs.")
+                    }
                 }
 
                 Section("Browsing") {
@@ -53,6 +64,9 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $store.isPrivateBrowsingOnly) {
                         Label("Private Browsing Only", systemImage: "hand.raised")
+                    }
+                    Toggle(isOn: $store.allowsBackgroundAudio) {
+                        Label("Play Audio in Background", systemImage: "speaker.wave.2")
                     }
                 }
 

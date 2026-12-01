@@ -35,7 +35,12 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = destinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        Self.share([file])
+    }
+
+    /// Opens the share sheet (Save Image, Save to Files, other apps…).
+    static func share(_ items: [Any]) {
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         if let popover = sheet.popoverPresentationController,
            let view = UIApplication.shared.connectedScenes
                .compactMap({ $0 as? UIWindowScene })
@@ -45,6 +50,22 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 80, width: 1, height: 1)
         }
         _ = JavaScriptDialogs.present(sheet)
+    }
+
+    /// Writes data to a temporary file with a readable name, for sharing.
+    static func temporaryFile(named name: String, data: Data) -> URL? {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Shared", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            let file = folder.appendingPathComponent(safe.isEmpty ? "Page" : safe)
+            try data.write(to: file)
+            return file
+        } catch {
+            return nil
+        }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {

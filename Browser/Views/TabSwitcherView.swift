@@ -51,10 +51,29 @@ struct TabSwitcherView: View {
                     .frame(width: 220)
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button("Close All", role: .destructive) {
-                        withAnimation(.snappy) { store.closeAllTabs(isPrivate: showPrivate) }
+                    Menu {
+                        Button(role: .destructive) {
+                            withAnimation(.snappy) { store.closeAllTabs(isPrivate: showPrivate) }
+                        } label: {
+                            Label("Close All \(tabs.count) Tabs", systemImage: "xmark")
+                        }
+                        .disabled(tabs.isEmpty)
+                        if !store.recentlyClosed.isEmpty {
+                            Section("Recently Closed") {
+                                ForEach(store.recentlyClosed.prefix(8)) { record in
+                                    Button {
+                                        store.reopenClosedTab(record)
+                                        dismiss()
+                                    } label: {
+                                        Label(record.title, systemImage: "arrow.uturn.backward")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
                     }
-                    .disabled(tabs.isEmpty)
+                    .menuOrder(.fixed)
                     Spacer()
                     Button {
                         store.newTab(isPrivate: showPrivate)

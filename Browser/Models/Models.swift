@@ -22,7 +22,7 @@ struct Suggestion: Identifiable, Hashable {
 }
 
 enum SearchEngine: String, CaseIterable, Identifiable, Codable {
-    case brave, duckDuckGo, google, bing, startpage, ecosia, qwant
+    case brave, duckDuckGo, google, bing, startpage, ecosia, qwant, custom
 
     var id: String { rawValue }
 
@@ -35,6 +35,7 @@ enum SearchEngine: String, CaseIterable, Identifiable, Codable {
         case .startpage: return "Startpage"
         case .ecosia: return "Ecosia"
         case .qwant: return "Qwant"
+        case .custom: return "Custom"
         }
     }
 
@@ -47,6 +48,7 @@ enum SearchEngine: String, CaseIterable, Identifiable, Codable {
         case .startpage: return ("https://www.startpage.com/sp/search", "query")
         case .ecosia: return ("https://www.ecosia.org/search", "q")
         case .qwant: return ("https://www.qwant.com/", "q")
+        case .custom: return ("https://duckduckgo.com/", "q")
         }
     }
 
@@ -73,7 +75,7 @@ enum SearchEngine: String, CaseIterable, Identifiable, Codable {
         case .ecosia:
             base = "https://ac.ecosia.org/autocomplete"
             items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: "list")]
-        case .duckDuckGo, .startpage, .qwant:
+        case .duckDuckGo, .startpage, .qwant, .custom:
             base = "https://duckduckgo.com/ac/"
             items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: "list")]
         }
@@ -103,7 +105,7 @@ enum SearchSuggestionService {
 /// Turns whatever the user typed into the address bar into a URL:
 /// either the site they meant, or a search.
 enum AddressParser {
-    static func destination(for input: String, engine: SearchEngine) -> URL? {
+    static func destination(for input: String, search: (String) -> URL?) -> URL? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
 
@@ -117,7 +119,7 @@ enum AddressParser {
             if looksLikeDomain(text), let url = URL(string: "https://" + text) { return url }
         }
 
-        return engine.searchURL(for: text)
+        return search(text)
     }
 
     private static func isLocalHost(_ text: String) -> Bool {
@@ -138,4 +140,40 @@ extension URL {
         if host.hasPrefix("www.") { host.removeFirst(4) }
         return host
     }
+}
+
+// MARK: - Session, reading list and per-site models
+
+/// A tab saved when the app closes, including its back/forward history.
+struct SessionTab: Codable {
+    var url: URL
+    var title: String
+    var state: Data?
+}
+
+/// A recently closed tab that can be reopened.
+struct ClosedTab: Identifiable {
+    let id = UUID()
+    let url: URL
+    let title: String
+    let state: Any?
+}
+
+struct ReadingItem: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var title: String
+    var url: URL
+    var addedAt: Date
+    var isRead = false
+    /// Article text saved for offline reading, when the page looked like an article.
+    var article: ReaderArticle?
+
+    static func == (lhs: ReadingItem, rhs: ReadingItem) -> Bool { lhs.id == rhs.id && lhs.isRead == rhs.isRead }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// Page zoom and desktop-site choice remembered for each website.
+struct SiteViewSettings: Codable, Equatable {
+    var zoom: Double?
+    var desktopMode: Bool?
 }

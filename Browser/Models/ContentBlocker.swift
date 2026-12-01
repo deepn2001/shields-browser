@@ -3,7 +3,7 @@ import Foundation
 /// Builds a WebKit content-blocking rule list (the same format Safari
 /// content blockers use) from a list of known ad and tracker domains.
 enum ContentBlocker {
-    static let adsIdentifier = "Browser.Shields.Ads.v1"
+    static let adsIdentifier = "Browser.Shields.Ads.v2"
     static let cookieNoticesIdentifier = "Browser.Shields.CookieNotices.v1"
 
     static let blockedDomains: [String] = [
@@ -25,6 +25,32 @@ enum ContentBlocker {
         "connect.facebook.net", "ads-twitter.com", "analytics.twitter.com",
         "bat.bing.com", "ads.linkedin.com", "px.ads.linkedin.com",
         "analytics.tiktok.com", "branch.io", "adjust.com", "appsflyer.com",
+        // More ad exchanges and ad-tech
+        "adsafeprotected.com", "doubleverify.com", "everesttech.net", "mathtag.com",
+        "tapad.com", "liadm.com", "crwdcntrl.net", "eyeota.net", "adition.com",
+        "yieldlab.net", "smartclip.net", "stickyadstv.com", "spotxchange.com",
+        "springserve.com", "lkqd.net", "undertone.com", "gumgum.com", "triplelift.com",
+        "3lift.com", "sonobi.com", "districtm.io", "emxdgt.com", "rhythmone.com",
+        "nativo.com", "zemanta.com", "adblade.com", "adsterra.com", "exoclick.com",
+        "juicyads.com", "trafficjunky.net", "hilltopads.net", "onclickads.net",
+        "popcash.net", "adcash.com", "clickadu.com", "propellerclick.com", "a-ads.com",
+        "bidvertiser.com", "infolinks.com", "vibrantmedia.com", "skimresources.com",
+        "viglink.com", "zergnet.com", "adskeeper.co.uk", "media6degrees.com",
+        "dotomi.com", "conversantmedia.com", "adsymptotic.com", "rfihub.com",
+        "w55c.net", "simpli.fi", "steelhousemedia.com", "ml314.com", "bttrack.com",
+        "postrelease.com", "ntv.io", "zeotap.com", "id5-sync.com", "permutive.com",
+        "agkn.com", "rlcdn.com", "bluekai.com", "exelator.com", "krxd.net",
+        "demdex.net", "omtrdc.net", "imrworldwide.com", "turn.com", "outbrainimg.com",
+        "adhigh.net", "adkernel.com", "admixer.net", "adnium.com", "adspirit.de",
+        // More analytics and tracking pixels
+        "quantcount.com", "comscore.com", "parsely.com", "nr-data.net",
+        "kissmetrics.com", "heapanalytics.com", "clarity.ms", "mc.yandex.ru",
+        "top-fwz1.mail.ru", "counter.yadro.ru", "statcounter.com", "histats.com",
+        "addthis.com", "sharethis.com", "bounceexchange.com", "bouncex.net",
+        "hs-analytics.net", "hsadspixel.net", "tr.snapchat.com", "ct.pinterest.com",
+        "analytics.pinterest.com", "alb.reddit.com", "events.redditmedia.com",
+        "googleoptimize.com", "luckyorange.com", "inspectlet.com", "smartlook.com",
+        "logrocket.io", "sessioncam.com", "clicktale.net", "contentsquare.net",
     ]
 
     /// Hides common ad containers that slip through network blocking.

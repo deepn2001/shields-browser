@@ -17,6 +17,7 @@ struct BrowserView: View {
     @State private var showShields = false
     @State private var readerArticle: ReaderArticle?
     @State private var showReaderUnavailable = false
+    @State private var showQRScanner = false
 
     private var trimmedAddress: String {
         addressText.trimmingCharacters(in: .whitespaces)
@@ -54,6 +55,15 @@ struct BrowserView: View {
         }
         .onChange(of: tab.url) { _, _ in
             if !isEditing { addressText = tab.addressDisplay }
+        }
+        .onChange(of: store.focusAddressBarRequest) { _, _ in
+            tab.setChromeCollapsed(false)
+            isEditing = true
+        }
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerView { text in
+                store.submit(text, in: tab)
+            }
         }
         .sheet(isPresented: $showShields) {
             if let url = tab.url {
@@ -124,6 +134,41 @@ struct BrowserView: View {
 
     @ViewBuilder
     private var bottomChrome: some View {
+        VStack(spacing: 8) {
+            if isEditing {
+                HStack(spacing: 10) {
+                    PasteButton(payloadType: String.self) { strings in
+                        guard let text = strings.first else { return }
+                        Task { @MainActor in
+                            addressText = text
+                            submit()
+                        }
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .buttonBorderShape(.capsule)
+                    .tint(.orange)
+
+                    Button {
+                        isEditing = false
+                        showQRScanner = true
+                    } label: {
+                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .tint(.primary)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            chromeBar
+        }
+        .animation(.snappy(duration: 0.25), value: isEditing)
+    }
+
+    @ViewBuilder
+    private var chromeBar: some View {
         Group {
             if isCollapsed {
                 collapsedBar
@@ -184,12 +229,18 @@ struct BrowserView: View {
             .background(.regularMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
             .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
-            // Swipe up on the bar to see your tabs.
+            // Swipe up on the bar to see your tabs; swipe left/right to switch tabs.
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24).onEnded { value in
-                    if !isEditing && value.translation.height < -30
-                        && abs(value.translation.width) < abs(value.translation.height) {
+                    guard !isEditing else { return }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if dy < -30 && abs(dx) < abs(dy) {
                         onShowTabs()
+                    } else if abs(dx) > 60 && abs(dx) > abs(dy) * 1.5 {
+                        withAnimation(.snappy) {
+                            _ = store.selectAdjacentTab(to: tab, offset: dx < 0 ? 1 : -1)
+                        }
                     }
                 }
             )
@@ -306,8 +357,19 @@ struct BrowserView: View {
                     }
                 }
                 Section {
+                    Button {
+                        Task { await store.addToReadingList(tab: tab) }
+                    } label: {
+                        Label("Add to Reading List", systemImage: "eyeglasses")
+                    }
+                    .disabled(store.isInReadingList(url))
                     Button(action: openReader) {
                         Label("Reader Mode", systemImage: "doc.plaintext")
+                    }
+                    Button {
+                        tab.translate()
+                    } label: {
+                        Label("Translate Page", systemImage: "translate")
                     }
                     Button {
                         tab.showFindInPage()
@@ -342,6 +404,20 @@ struct BrowserView: View {
                     } label: {
                         Label("Page Zoom (\(Int((tab.zoom * 100).rounded()))%)", systemImage: "textformat.size")
                     }
+                    Menu {
+                        Button {
+                            Task { await tab.sharePDF() }
+                        } label: {
+                            Label("Save as PDF", systemImage: "doc.richtext")
+                        }
+                        Button {
+                            Task { await tab.shareScreenshot() }
+                        } label: {
+                            Label("Screenshot", systemImage: "camera.viewfinder")
+                        }
+                    } label: {
+                        Label("Save Page", systemImage: "square.and.arrow.down")
+                    }
                 }
             }
 
@@ -355,6 +431,18 @@ struct BrowserView: View {
                     store.newTab(isPrivate: true)
                 } label: {
                     Label("New Private Tab", systemImage: "hand.raised")
+                }
+                if !store.recentlyClosed.isEmpty {
+                    Button {
+                        store.reopenClosedTab()
+                    } label: {
+                        Label("Reopen Closed Tab", systemImage: "arrow.uturn.backward.square")
+                    }
+                }
+                Button {
+                    showQRScanner = true
+                } label: {
+                    Label("Scan QR Code", systemImage: "qrcode.viewfinder")
                 }
             }
 

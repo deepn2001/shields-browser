@@ -38,6 +38,9 @@ struct ContentView: View {
             .environmentObject(store)
             .environmentObject(updater)
         }
+        .overlay(alignment: .top) {
+            ToastView()
+        }
         .fullScreenCover(isPresented: $showingTabs) {
             TabSwitcherView(startInPrivate: store.selectedTab?.isPrivate ?? false)
                 .environmentObject(store)

@@ -37,8 +37,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var isChromeCollapsed = false
     @Published private(set) var zoom: CGFloat = 1
 
-    /// A URL restored from the last session, loaded when the tab is first shown.
+    /// True while the tab is asleep to save memory. It wakes up when shown.
+    @Published private(set) var isHibernated = false
+    /// When the tab was last shown; the least recently used tabs sleep first.
+    var lastActiveAt = Date()
+
+    /// A URL restored from the last session (or a sleeping tab), loaded when the tab is shown.
     private(set) var pendingURL: URL?
+    private var pendingTitle: String?
+    /// Saved back/forward history to restore with the pending URL.
+    private var pendingState: Any?
     /// Host we just upgraded from http to https, so we can fall back if https fails.
     private var upgradedHost: String?
     private var lastScrollOffset: CGFloat = 0
@@ -84,6 +92,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.publisher(for: \.title).map { $0 ?? "" }
             .receive(on: DispatchQueue.main).assign(to: &$title)
         webView.publisher(for: \.url)
+            // The empty page used while a tab sleeps isn't a real address.
+            .map { $0?.absoluteString == "about:blank" ? nil : $0 }
             .receive(on: DispatchQueue.main).assign(to: &$url)
         webView.publisher(for: \.estimatedProgress)
             .receive(on: DispatchQueue.main).assign(to: &$progress)
@@ -99,6 +109,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     var displayTitle: String {
         if !title.isEmpty { return title }
+        if let pendingTitle, !pendingTitle.isEmpty { return pendingTitle }
         if let current = url ?? pendingURL { return current.displayHost }
         return isPrivate ? "Private Tab" : "New Tab"
     }
@@ -128,13 +139,51 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         isBlank = false
     }
 
-    func setPending(_ url: URL) {
+    func setPending(_ url: URL, title: String? = nil, state: Any? = nil) {
         pendingURL = url
+        pendingTitle = title
+        pendingState = state
         isBlank = false
     }
 
     func loadPendingIfNeeded() {
-        if let pendingURL { load(pendingURL) }
+        lastActiveAt = Date()
+        guard let pendingURL else { return }
+        isHibernated = false
+        if let state = pendingState {
+            // Restores the page together with its back/forward history.
+            pendingState = nil
+            loadError = nil
+            webView.interactionState = state
+        } else {
+            load(pendingURL)
+        }
+    }
+
+    /// Puts the tab to sleep: frees the page's memory but keeps its history
+    /// so it comes back exactly where it was.
+    func hibernate() {
+        guard !isBlank, !isHibernated, pendingURL == nil, let current = url else { return }
+        pendingState = webView.interactionState
+        pendingURL = current
+        pendingTitle = title
+        isHibernated = true
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
+    }
+
+    /// What to save for this tab when the app closes.
+    var sessionEntry: SessionTab? {
+        guard !isPrivate, let current = url ?? pendingURL else { return nil }
+        let state = (url == nil ? pendingState : webView.interactionState) as? Data
+        return SessionTab(url: current, title: displayTitle, state: state)
+    }
+
+    /// What to keep so a closed tab can be reopened.
+    var closedRecord: ClosedTab? {
+        guard !isPrivate, let current = url ?? pendingURL else { return nil }
+        let state = url == nil ? pendingState : webView.interactionState
+        return ClosedTab(url: current, title: displayTitle, state: state)
     }
 
     func goBack() { webView.goBack() }
@@ -184,12 +233,115 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     func toggleDesktopMode() {
         isDesktopMode.toggle()
+        if let url { store?.setDesktopMode(isDesktopMode, for: url) }
         reload()
     }
 
     func setZoom(_ value: CGFloat) {
         zoom = min(max(value, 0.5), 3)
         webView.pageZoom = zoom
+        if let url { store?.setZoom(Double(zoom), for: url) }
+    }
+
+    // MARK: - Page tools
+
+    func sharePDF() async {
+        guard isWebPage else { return }
+        do {
+            let data = try await webView.pdf(configuration: WKPDFConfiguration())
+            if let file = DownloadManager.temporaryFile(named: "\(displayTitle).pdf", data: data) {
+                DownloadManager.share([file])
+            }
+        } catch {
+            ToastCenter.shared.show("Couldn\u{2019}t create PDF", systemImage: "exclamationmark.triangle.fill")
+        }
+    }
+
+    func shareScreenshot() async {
+        guard isWebPage else { return }
+        if let image = try? await webView.takeSnapshot(configuration: nil) {
+            DownloadManager.share([image])
+        }
+    }
+
+    /// Opens the page through Google Translate in the phone's language.
+    func translate() {
+        guard isWebPage, let url,
+              var components = URLComponents(string: "https://translate.google.com/translate") else { return }
+        let language = Locale.current.language.languageCode?.identifier ?? "en"
+        components.queryItems = [
+            URLQueryItem(name: "sl", value: "auto"),
+            URLQueryItem(name: "tl", value: language),
+            URLQueryItem(name: "u", value: url.absoluteString),
+        ]
+        if let translated = components.url { load(translated) }
+    }
+
+    func saveImage(from url: URL) async {
+        do {
+            let (data, _) = try await URLSession(configuration: .ephemeral).data(from: url)
+            guard let image = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+            Haptics.success()
+            ToastCenter.shared.show("Saved to Photos")
+        } catch {
+            ToastCenter.shared.show("Couldn\u{2019}t save image", systemImage: "exclamationmark.triangle.fill")
+        }
+    }
+
+    /// The picture inside a link, if the long-pressed link wraps an image.
+    private func imageURL(insideLinkTo link: URL) async -> URL? {
+        let script = """
+        const a = Array.from(document.querySelectorAll('a[href]')).find(function (e) { return e.href === href; });
+        const img = a ? a.querySelector('img') : null;
+        return img ? (img.currentSrc || img.src || null) : null;
+        """
+        let result = try? await webView.callAsyncJavaScript(
+            script,
+            arguments: ["href": link.absoluteString],
+            in: nil,
+            contentWorld: .defaultClient
+        )
+        guard let string = result as? String else { return nil }
+        return URL(string: string)
+    }
+
+    private func linkMenu(for link: URL, imageURL: URL?) -> UIMenu {
+        let openActions: [UIMenuElement] = [
+            UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                guard let self else { return }
+                self.store?.openLink(link, privateTab: self.isPrivate, inBackground: false)
+            },
+            UIAction(title: "Open in Background", image: UIImage(systemName: "square.stack")) { [weak self] _ in
+                guard let self else { return }
+                self.store?.openLink(link, privateTab: self.isPrivate, inBackground: true)
+            },
+            UIAction(title: "Open in Private Tab", image: UIImage(systemName: "hand.raised")) { [weak self] _ in
+                self?.store?.openLink(link, privateTab: true, inBackground: false)
+            },
+        ]
+        var otherActions: [UIMenuElement] = [
+            UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.url = link
+                Haptics.tap()
+                ToastCenter.shared.show("Link copied")
+            },
+            UIAction(title: "Share Link", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                DownloadManager.share([link])
+            },
+            UIAction(title: "Add to Reading List", image: UIImage(systemName: "eyeglasses")) { [weak self] _ in
+                self?.store?.addToReadingList(url: link, title: link.displayHost)
+            },
+        ]
+        if let imageURL {
+            otherActions.append(UIAction(title: "Save Image", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                Task { await self?.saveImage(from: imageURL) }
+            })
+        }
+        return UIMenu(title: link.absoluteString, children: [
+            UIMenu(title: "", options: .displayInline, children: openActions),
+            UIMenu(title: "", options: .displayInline, children: otherActions),
+        ])
     }
 
     func captureSnapshot() async {
@@ -223,7 +375,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
                 ShieldScripts.readerSource,
                 arguments: [:],
                 in: nil,
-                in: .defaultClient
+                contentWorld: .defaultClient
             )
             guard let json = result as? String, let data = json.data(using: .utf8) else { return nil }
             let article = try JSONDecoder().decode(ReaderArticle.self, from: data)
@@ -356,6 +508,7 @@ extension BrowserTab: WKNavigationDelegate {
                 return (.cancel, preferences)
             }
             configureContent(for: url)
+            isDesktopMode = store?.siteView(for: url).desktopMode ?? false
         }
 
         preferences.allowsContentJavaScript = !shields.blockScripts
@@ -371,7 +524,12 @@ extension BrowserTab: WKNavigationDelegate {
         setChromeCollapsed(false)
         blockedCount = 0
         blockedByDomain = [:]
-        if zoom != 1 { webView.pageZoom = zoom }
+        if let committed = webView.url, ["http", "https"].contains(committed.scheme?.lowercased() ?? "") {
+            pendingURL = nil
+            pendingTitle = nil
+            zoom = CGFloat(store?.siteView(for: committed).zoom ?? 1)
+            webView.pageZoom = zoom
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -435,6 +593,17 @@ extension BrowserTab: WKUIDelegate {
 
     func webViewDidClose(_ webView: WKWebView) {
         onRequestClose?(self)
+    }
+
+    /// Long-press menu for links: open in new/background/private tab, copy, share, save image.
+    func webView(_ webView: WKWebView,
+                 contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
+        guard let link = elementInfo.linkURL,
+              let scheme = link.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        let imageURL = await imageURL(insideLinkTo: link)
+        let menu = linkMenu(for: link, imageURL: imageURL)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     func webView(_ webView: WKWebView,

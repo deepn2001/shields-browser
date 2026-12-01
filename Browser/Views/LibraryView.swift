@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// Bookmarks and history, in one sheet.
+/// Bookmarks, reading list and history, in one sheet.
 struct LibraryView: View {
     private enum Pane: String, CaseIterable, Identifiable {
         case bookmarks = "Bookmarks"
+        case reading = "Reading List"
         case history = "History"
+
+        var shortName: String { self == .reading ? "Reading" : rawValue }
         var id: String { rawValue }
     }
 
@@ -13,6 +16,7 @@ struct LibraryView: View {
     @State private var pane: Pane = .bookmarks
     @State private var searchText = ""
     @State private var confirmClear = false
+    @State private var readerArticle: ReaderArticle?
 
     let onOpen: (URL) -> Void
 
@@ -21,6 +25,7 @@ struct LibraryView: View {
             Group {
                 switch pane {
                 case .bookmarks: bookmarksList
+                case .reading: readingListView
                 case .history: historyList
                 }
             }
@@ -29,15 +34,15 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Picker("Library", selection: $pane) {
-                        ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(Pane.allCases) { Text($0.shortName).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 240)
+                    .frame(width: 290)
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     if pane == .bookmarks {
                         EditButton().disabled(store.bookmarks.isEmpty)
-                    } else {
+                    } else if pane == .history {
                         Button("Clear") { confirmClear = true }
                             .disabled(store.history.isEmpty)
                     }
@@ -49,6 +54,89 @@ struct LibraryView: View {
             .confirmationDialog("Clear all browsing history?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) { store.clearHistory() }
             }
+            .fullScreenCover(item: $readerArticle) { article in
+                ReaderView(article: article)
+            }
+        }
+    }
+
+    // MARK: Reading list
+
+    private var filteredReading: [ReadingItem] {
+        guard !searchText.isEmpty else { return store.readingList }
+        return store.readingList.filter {
+            $0.title.localizedCaseInsensitiveContains(searchText)
+                || $0.url.absoluteString.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    @ViewBuilder
+    private var readingListView: some View {
+        let items = filteredReading
+        if items.isEmpty {
+            ContentUnavailableView(
+                searchText.isEmpty ? "No Saved Pages" : "No Results",
+                systemImage: "eyeglasses",
+                description: Text(searchText.isEmpty ? "Tap \u{2026} \u{2192} Add to Reading List on any page. Articles are saved for offline reading." : "")
+            )
+        } else {
+            List {
+                ForEach(items) { item in
+                    Button {
+                        openReadingItem(item)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.article != nil ? "doc.plaintext.fill" : "link")
+                                .foregroundStyle(item.isRead ? Color.secondary : Color.orange)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .fontWeight(item.isRead ? .regular : .semibold)
+                                    .lineLimit(2)
+                                Text(item.article != nil ? "\(item.url.displayHost) \u{00B7} Available offline" : item.url.displayHost)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .tint(.primary)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            store.deleteReadingItems(ids: [item.id])
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button {
+                            store.setRead(item, !item.isRead)
+                        } label: {
+                            Label(item.isRead ? "Unread" : "Read",
+                                  systemImage: item.isRead ? "circlebadge.fill" : "checkmark.circle")
+                        }
+                        .tint(.blue)
+                    }
+                    .contextMenu {
+                        Button {
+                            onOpen(item.url)
+                            dismiss()
+                        } label: {
+                            Label("Open Original Page", systemImage: "safari")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func openReadingItem(_ item: ReadingItem) {
+        store.setRead(item, true)
+        if let article = item.article {
+            readerArticle = article
+        } else {
+            onOpen(item.url)
+            dismiss()
         }
     }
 
