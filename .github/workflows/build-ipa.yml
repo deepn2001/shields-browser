@@ -7,7 +7,7 @@ on:
 jobs:
   build:
     name: Build unsigned .ipa
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - name: Check out code
