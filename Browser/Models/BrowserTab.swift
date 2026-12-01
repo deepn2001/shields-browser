@@ -329,6 +329,11 @@ extension BrowserTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        // Links marked as downloads (<a download>) are saved instead of opened.
+        if navigationAction.shouldPerformDownload {
+            return (.download, preferences)
+        }
+
         guard let url = navigationAction.request.url,
               let scheme = url.scheme?.lowercased() else { return (.allow, preferences) }
 
@@ -382,6 +387,25 @@ extension BrowserTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         endRefreshing()
+    }
+
+    /// Files the page can't display, or that the server marks as attachments, are downloaded.
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
+           disposition.lowercased().hasPrefix("attachment") {
+            return .download
+        }
+        return navigationResponse.canShowMIMEType ? .allow : .download
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        DownloadManager.shared.track(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        DownloadManager.shared.track(download)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

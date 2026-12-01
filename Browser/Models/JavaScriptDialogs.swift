@@ -43,7 +43,7 @@ enum JavaScriptDialogs {
     }
 
     /// Presents on top of whatever is currently showing. Returns false if nothing can present.
-    private static func present(_ controller: UIViewController) -> Bool {
+    static func present(_ controller: UIViewController) -> Bool {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let windows = scenes.flatMap { $0.windows }
         let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first
