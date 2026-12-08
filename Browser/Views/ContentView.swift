@@ -41,6 +41,9 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             ToastView()
         }
+        .overlay {
+            MediaDownloadView()
+        }
         .fullScreenCover(isPresented: $showingTabs) {
             TabSwitcherView(startInPrivate: store.selectedTab?.isPrivate ?? false)
                 .environmentObject(store)

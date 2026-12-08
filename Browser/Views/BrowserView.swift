@@ -18,6 +18,7 @@ struct BrowserView: View {
     @State private var readerArticle: ReaderArticle?
     @State private var showReaderUnavailable = false
     @State private var showQRScanner = false
+    @State private var showMediaPicker = false
 
     private var trimmedAddress: String {
         addressText.trimmingCharacters(in: .whitespaces)
@@ -59,6 +60,9 @@ struct BrowserView: View {
         .onChange(of: store.focusAddressBarRequest) { _, _ in
             tab.setChromeCollapsed(false)
             isEditing = true
+        }
+        .sheet(isPresented: $showMediaPicker) {
+            MediaPickerView(tab: tab)
         }
         .sheet(isPresented: $showQRScanner) {
             QRScannerView { text in
@@ -403,6 +407,11 @@ struct BrowserView: View {
                         }
                     } label: {
                         Label("Page Zoom (\(Int((tab.zoom * 100).rounded()))%)", systemImage: "textformat.size")
+                    }
+                    Button {
+                        showMediaPicker = true
+                    } label: {
+                        Label("Download Pictures & Videos", systemImage: "photo.stack")
                     }
                     Menu {
                         Button {

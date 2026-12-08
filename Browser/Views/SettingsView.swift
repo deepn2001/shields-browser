@@ -68,6 +68,9 @@ struct SettingsView: View {
                     Toggle(isOn: $store.allowsBackgroundAudio) {
                         Label("Play Audio in Background", systemImage: "speaker.wave.2")
                     }
+                    Toggle(isOn: $store.longPressSavesMedia) {
+                        Label("Long-Press to Save Pictures & Videos", systemImage: "square.and.arrow.down.on.square")
+                    }
                 }
 
                 Section {

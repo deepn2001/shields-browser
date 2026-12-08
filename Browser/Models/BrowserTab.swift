@@ -71,10 +71,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.uiDelegate = self
 
         let messageProxy = ScriptMessageProxy()
-        messageProxy.onMessage = { [weak self] body in
-            self?.handleShieldsMessage(body)
+        messageProxy.onMessage = { [weak self] message in
+            self?.handleShieldsMessage(message.body)
         }
         webView.configuration.userContentController.add(messageProxy, name: ShieldScripts.messageHandlerName)
+
+        let mediaProxy = ScriptMessageProxy()
+        mediaProxy.onMessage = { [weak self] message in
+            self?.handleMediaLongPress(message)
+        }
+        webView.configuration.userContentController.add(mediaProxy, name: MediaScripts.messageHandlerName)
 
         // Pull down to reload.
         refreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
@@ -278,15 +284,38 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     }
 
     func saveImage(from url: URL) async {
+        await MediaGrabber.save([PageMedia(kind: .image, src: url.absoluteString)], from: webView, to: .photos)
+    }
+
+    // MARK: - Media downloads
+
+    /// Pictures and videos currently on the page (including blob: files in web apps).
+    func scanMedia() async -> [PageMedia] {
+        guard isWebPage else { return [] }
         do {
-            let (data, _) = try await URLSession(configuration: .ephemeral).data(from: url)
-            guard let image = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
-            Haptics.success()
-            ToastCenter.shared.show("Saved to Photos")
+            let result = try await webView.callAsyncJavaScript(
+                MediaScripts.scanSource,
+                arguments: [:],
+                in: nil,
+                contentWorld: .defaultClient
+            )
+            guard let json = result as? String, let data = json.data(using: .utf8) else { return [] }
+            return try JSONDecoder().decode([PageMedia].self, from: data)
         } catch {
-            ToastCenter.shared.show("Couldn\u{2019}t save image", systemImage: "exclamationmark.triangle.fill")
+            return []
         }
+    }
+
+    func saveMedia(_ items: [PageMedia], to destination: MediaDestination) async {
+        await MediaGrabber.save(items, from: webView, to: destination)
+    }
+
+    private func handleMediaLongPress(_ message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any],
+              let src = body["src"] as? String, !src.isEmpty,
+              let kind = PageMedia.Kind(rawValue: body["kind"] as? String ?? "") else { return }
+        let frame = message.frameInfo.isMainFrame ? nil : message.frameInfo
+        MediaGrabber.showActions(for: PageMedia(kind: kind, src: src), webView: webView, frame: frame)
     }
 
     /// The picture inside a link, if the long-pressed link wraps an image.
@@ -399,6 +428,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
         guard let store else { return settings }
 
+        if store.longPressSavesMedia {
+            controller.addUserScript(WKUserScript(
+                source: MediaScripts.longPressSource,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
+        }
         if settings.blockAdsAndTrackers {
             if let list = store.adBlockRuleList { controller.add(list) }
             controller.addUserScript(WKUserScript(
@@ -629,10 +665,10 @@ extension BrowserTab: WKUIDelegate {
 /// Forwards script messages without the user content controller retaining the tab.
 @MainActor
 final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
-    var onMessage: ((Any) -> Void)?
+    var onMessage: ((WKScriptMessage) -> Void)?
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        onMessage?(message.body)
+        onMessage?(message)
     }
 }

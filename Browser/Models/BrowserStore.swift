@@ -24,6 +24,7 @@ final class BrowserStore: ObservableObject {
         static let siteView = "siteViewSettings"
         static let customSearch = "customSearchTemplate"
         static let backgroundAudio = "backgroundAudio"
+        static let longPressMedia = "longPressSavesMedia"
     }
 
     // MARK: Published state
@@ -42,6 +43,13 @@ final class BrowserStore: ObservableObject {
     /// Search URL with %s where the search words go, used when the engine is "Custom".
     @Published var customSearchTemplate: String {
         didSet { defaults.set(customSearchTemplate, forKey: Keys.customSearch) }
+    }
+
+    /// Long-press pictures and videos (also in Telegram and WhatsApp Web) to save them.
+    @Published var longPressSavesMedia: Bool {
+        didSet {
+            UserDefaults.standard.set(longPressSavesMedia, forKey: Keys.longPressMedia)
+        }
     }
 
     @Published var allowsBackgroundAudio: Bool {
@@ -109,6 +117,7 @@ final class BrowserStore: ObservableObject {
         showSearchSuggestions = defaults.bool(forKey: Keys.searchSuggestions)
         customSearchTemplate = defaults.string(forKey: Keys.customSearch) ?? "https://duckduckgo.com/?q=%s"
         allowsBackgroundAudio = defaults.bool(forKey: Keys.backgroundAudio)
+        longPressSavesMedia = defaults.object(forKey: Keys.longPressMedia) as? Bool ?? true
         privateDataStore = WKWebsiteDataStore.nonPersistent()
 
         bookmarks = Self.decode([Bookmark].self, key: Keys.bookmarks) ?? Self.defaultBookmarks
