@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct BrowserApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = BrowserStore()
     @StateObject private var updater = UpdateChecker()
     @Environment(\.scenePhase) private var scenePhase

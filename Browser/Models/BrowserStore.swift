@@ -25,6 +25,7 @@ final class BrowserStore: ObservableObject {
         static let customSearch = "customSearchTemplate"
         static let backgroundAudio = "backgroundAudio"
         static let longPressMedia = "longPressSavesMedia"
+        static let webApps = WebAppLibrary.storageKey
     }
 
     // MARK: Published state
@@ -37,6 +38,12 @@ final class BrowserStore: ObservableObject {
     @Published private(set) var stats = PrivacyStats()
     @Published private(set) var recentlyClosed: [ClosedTab] = []
     @Published private(set) var readingList: [ReadingItem] = []
+    /// Sites added as apps (full screen, from the start page or Home Screen).
+    @Published private(set) var webApps: [WebApp] = []
+    /// The web app showing full screen, if any.
+    @Published var activeWebApp: WebApp?
+    /// Each web app keeps its own tab, so switching back is instant.
+    private var webAppTabs: [UUID: BrowserTab] = [:]
     /// Incremented to ask the browser screen to focus the address bar (⌘L).
     @Published private(set) var focusAddressBarRequest = 0
 
@@ -126,6 +133,8 @@ final class BrowserStore: ObservableObject {
         stats = Self.decode(PrivacyStats.self, key: Keys.stats) ?? PrivacyStats()
         readingList = Self.decode([ReadingItem].self, key: Keys.readingList) ?? []
         siteViewSettings = Self.decode([String: SiteViewSettings].self, key: Keys.siteView) ?? [:]
+        webApps = Self.decode([WebApp].self, key: Keys.webApps) ?? []
+        QuickActions.update(webApps)
         Self.applyAudioSession(allowsBackgroundAudio)
 
         NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
@@ -223,6 +232,77 @@ final class BrowserStore: ObservableObject {
         let tab = newTab(isPrivate: false)
         tab.setPending(record.url, title: record.title, state: record.state)
         Haptics.tap()
+    }
+
+    // MARK: - Web apps
+
+    func addWebApp(_ app: WebApp) {
+        webApps.removeAll { $0.id == app.id }
+        webApps.append(app)
+        saveWebApps()
+    }
+
+    func removeWebApp(_ app: WebApp) {
+        webApps.removeAll { $0.id == app.id }
+        webAppTabs[app.id] = nil
+        if activeWebApp?.id == app.id { activeWebApp = nil }
+        saveWebApps()
+        if app.separateLogin {
+            WKWebsiteDataStore.remove(forIdentifier: app.id) { _ in }
+        }
+    }
+
+    func openWebApp(id: UUID) {
+        guard let app = webApps.first(where: { $0.id == id }) else {
+            ToastCenter.shared.show("That app was removed", systemImage: "exclamationmark.triangle.fill")
+            return
+        }
+        activeWebApp = app
+    }
+
+    func closeWebApp() {
+        activeWebApp = nil
+    }
+
+    /// Leaves the web app and opens the page in a normal browser tab.
+    func openInBrowser(_ url: URL) {
+        activeWebApp = nil
+        newTab(isPrivate: false, url: url)
+    }
+
+    func webAppTab(for app: WebApp) -> BrowserTab {
+        if let tab = webAppTabs[app.id] { return tab }
+        let configuration = makeConfiguration(isPrivate: false)
+        if app.separateLogin {
+            configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: app.id)
+        }
+        let tab = BrowserTab(configuration: configuration, isPrivate: false)
+        tab.store = self
+        // Pop-ups (e.g. "Log in with Facebook") open inside the app window.
+        tab.onCreatePopup = nil
+        if isNightModeEnabled {
+            tab.webView.overrideUserInterfaceStyle = .dark
+        }
+        tab.load(app.url)
+        webAppTabs[app.id] = tab
+        return tab
+    }
+
+    /// Handles a request from Shortcuts, a Home Screen icon, the app icon menu or a link.
+    func handle(_ request: LaunchRouter.Request) {
+        switch request {
+        case .webApp(let id):
+            openWebApp(id: id)
+        case .url(let url):
+            openInBrowser(url)
+        }
+    }
+
+    private func saveWebApps() {
+        if let data = try? JSONEncoder().encode(webApps) {
+            defaults.set(data, forKey: Keys.webApps)
+        }
+        QuickActions.update(webApps)
     }
 
     func requestAddressBarFocus() {

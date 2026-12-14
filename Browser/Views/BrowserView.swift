@@ -19,6 +19,7 @@ struct BrowserView: View {
     @State private var showReaderUnavailable = false
     @State private var showQRScanner = false
     @State private var showMediaPicker = false
+    @State private var showAddWebApp = false
 
     private var trimmedAddress: String {
         addressText.trimmingCharacters(in: .whitespaces)
@@ -60,6 +61,10 @@ struct BrowserView: View {
         .onChange(of: store.focusAddressBarRequest) { _, _ in
             tab.setChromeCollapsed(false)
             isEditing = true
+        }
+        .sheet(isPresented: $showAddWebApp) {
+            AddWebAppView(tab: tab)
+                .environmentObject(store)
         }
         .sheet(isPresented: $showMediaPicker) {
             MediaPickerView(tab: tab)
@@ -358,6 +363,13 @@ struct BrowserView: View {
                         UIPasteboard.general.url = url
                     } label: {
                         Label("Copy Link", systemImage: "doc.on.doc")
+                    }
+                    if !tab.isPrivate {
+                        Button {
+                            showAddWebApp = true
+                        } label: {
+                            Label("Add to Home Screen", systemImage: "plus.app")
+                        }
                     }
                 }
                 Section {

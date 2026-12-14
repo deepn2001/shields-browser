@@ -44,6 +44,21 @@ struct ContentView: View {
         .overlay {
             MediaDownloadView()
         }
+        .fullScreenCover(item: $store.activeWebApp) { app in
+            WebAppView(app: app, tab: store.webAppTab(for: app))
+                .environmentObject(store)
+                .tint(.orange)
+        }
+        .onReceive(LaunchRouter.shared.$request) { request in
+            guard let request else { return }
+            LaunchRouter.shared.request = nil
+            showingTabs = false
+            sheet = nil
+            store.handle(request)
+        }
+        .onOpenURL { url in
+            LaunchRouter.shared.handle(url)
+        }
         .fullScreenCover(isPresented: $showingTabs) {
             TabSwitcherView(startInPrivate: store.selectedTab?.isPrivate ?? false)
                 .environmentObject(store)

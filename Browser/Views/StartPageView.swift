@@ -38,6 +38,9 @@ struct StartPageView: View {
                     } else {
                         statsCard
                     }
+                    if !isPrivate && !store.webApps.isEmpty {
+                        WebAppsSection()
+                    }
                     favoritesSection
                     if !isPrivate && !store.history.isEmpty {
                         recentSection
