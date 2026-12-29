@@ -35,6 +35,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var isDesktopMode = false
     /// True while the user scrolls down a page; the address bar shrinks to the site name.
     @Published private(set) var isChromeCollapsed = false
+    /// "Hide Toolbar" from the menu: keeps the bar shrunk to the site name until it is tapped.
+    @Published private(set) var isToolbarHidden = false
     @Published private(set) var zoom: CGFloat = 1
 
     /// True while the tab is asleep to save memory. It wakes up when shown.
@@ -207,7 +209,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     }
 
     func setChromeCollapsed(_ collapsed: Bool) {
+        // Scrolling up or loading a page must not bring back a toolbar the user hid.
+        if isToolbarHidden && !collapsed { return }
         if isChromeCollapsed != collapsed { isChromeCollapsed = collapsed }
+    }
+
+    func setToolbarHidden(_ hidden: Bool) {
+        isToolbarHidden = hidden
+        setChromeCollapsed(hidden)
     }
 
     private func handleScroll(_ y: CGFloat) {
