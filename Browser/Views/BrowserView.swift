@@ -59,7 +59,7 @@ struct BrowserView: View {
             if !isEditing { addressText = tab.addressDisplay }
         }
         .onChange(of: store.focusAddressBarRequest) { _, _ in
-            tab.setChromeCollapsed(false)
+            tab.setToolbarHidden(false)
             isEditing = true
         }
         .sheet(isPresented: $showAddWebApp) {
@@ -192,10 +192,10 @@ struct BrowserView: View {
         .animation(.snappy(duration: 0.25), value: isEditing)
     }
 
-    /// Just the site name, shown while scrolling down. Tap to bring the bar back.
+    /// Just the site name, shown while scrolling down or after Hide Toolbar. Tap to bring the bar back.
     private var collapsedBar: some View {
         Button {
-            tab.setChromeCollapsed(false)
+            tab.setToolbarHidden(false)
         } label: {
             HStack(spacing: 4) {
                 if tab.isPrivate {
@@ -381,6 +381,11 @@ struct BrowserView: View {
                     .disabled(store.isInReadingList(url))
                     Button(action: openReader) {
                         Label("Reader Mode", systemImage: "doc.plaintext")
+                    }
+                    Button {
+                        tab.setToolbarHidden(true)
+                    } label: {
+                        Label("Hide Toolbar", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
                     Button {
                         tab.translate()
