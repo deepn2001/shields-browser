@@ -10,7 +10,8 @@ permissions:
 jobs:
   build:
     name: Build and publish .ipa
-    runs-on: macos-15-intel
+    # macos-15-intel runners were stuck in the queue; Apple-chip runners have more capacity.
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Check out code
